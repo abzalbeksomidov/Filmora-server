@@ -3,3 +3,4 @@ fastapi==0.115.0
 uvicorn==0.30.6
 httpx
 anthropic
+google-genai>=0.3.0

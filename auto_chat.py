@@ -40,7 +40,7 @@ async def ask_gemini(user_id: int, user_text: str) -> str:
 
     try:
         response = await ai_client.aio.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.8-flash",
             contents=chat_histories[user_id],
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
@@ -77,7 +77,7 @@ async def handle_business_message(message: Message):
     await message.answer(reply)
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def health_check():
     return {"status": "Business AI Bot is running!"}
 
@@ -95,3 +95,4 @@ async def on_startup():
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 8080))
     uvicorn.run(app, host="0.0.0.0", port=port)
+            

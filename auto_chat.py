@@ -21,6 +21,13 @@ Agar kino yoki bot haqida so'rashsa, @filmorabot_bot va @filmora_kinolar kanalin
 Hozir akkaunt egasi band bo'lishi mumkinligini hisobga olib, muloyim muomala qil.
 """
 
+# Asosiy va zaxira modellar ro'yxati (biri band bo'lsa, keyingisi ishlaydi)
+MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.8-flash-lite",
+    "gemini-2.0-flash",
+]
+
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -38,24 +45,31 @@ async def ask_gemini(user_id: int, user_text: str) -> str:
     )
     chat_histories[user_id] = chat_histories[user_id][-10:]
 
-    try:
-        response = await ai_client.aio.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=chat_histories[user_id],
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                temperature=0.7,
-                max_output_tokens=500,
-            ),
-        )
-        reply_text = response.text or "Uzr, hozir javob bera olmayman."
-        chat_histories[user_id].append(
-            types.Content(role="model", parts=[types.Part.from_text(text=reply_text)])
-        )
-        return reply_text
-    except Exception as e:
-        logging.error(f"Gemini xatosi: {e}")
-        return "Hozir texnik nosozlik tufayli javob bera olmayman. Birozdan so'ng yozing."
+    last_error = None
+    for model_name in MODELS:
+        for attempt in range(2):
+            try:
+                response = await ai_client.aio.models.generate_content(
+                    model=model_name,
+                    contents=chat_histories[user_id],
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_INSTRUCTION,
+                        temperature=0.7,
+                        max_output_tokens=500,
+                    ),
+                )
+                reply_text = response.text or "Uzr, hozir javob bera olmayman."
+                chat_histories[user_id].append(
+                    types.Content(role="model", parts=[types.Part.from_text(text=reply_text)])
+                )
+                return reply_text
+            except Exception as e:
+                last_error = e
+                logging.warning(f"{model_name} (urinish {attempt + 1}) xatosi: {e}")
+                await asyncio.sleep(1.5)
+
+    logging.error(f"Barcha modellar xato berdi: {last_error}")
+    return "Hozir texnik nosozlik tufayli javob bera olmayman. Birozdan so'ng yozing."
 
 
 @dp.business_message(F.text)
@@ -95,4 +109,3 @@ async def on_startup():
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 8080))
     uvicorn.run(app, host="0.0.0.0", port=port)
-            

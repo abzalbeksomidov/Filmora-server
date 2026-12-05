@@ -133,10 +133,12 @@ async def get_unsubscribed_channels(user_id: int):
     return missing
 
 
-def sub_keyboard(missing_channels):
+def sub_keyboard(missing_channels, movie_code: str = ""):
     rows = [[InlineKeyboardButton(text=f"📢 {ch['title']}", url=ch["url"])] for ch in missing_channels]
-    rows.append([InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data="check_sub")])
+    cb_data = f"check_sub:{movie_code}" if movie_code else "check_sub"
+    rows.append([InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data=cb_data)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+    
 
 
 def main_reply_keyboard(user_id: int):
@@ -250,8 +252,10 @@ async def cmd_start(message: types.Message, state: FSMContext):
     is_new = str(uid) not in DB["users"]
     u = ensure_user(uid, message.from_user.full_name)
     parts = message.text.split()
-    if is_new and len(parts) > 1 and parts[1].startswith("ref_"):
-        ref_id = parts[1].replace("ref_", "")
+    arg = parts[1] if len(parts) > 1 else ""
+
+    if is_new and arg.startswith("ref_"):
+        ref_id = arg.replace("ref_", "")
         if ref_id != str(uid) and ref_id in DB["users"]:
             u["referred_by"] = ref_id
             if uid not in DB["users"][ref_id]["refs"]:
@@ -263,25 +267,49 @@ async def cmd_start(message: types.Message, state: FSMContext):
                     except Exception:
                         pass
     await save_db()
+
+    # ?start=981 yoki ?start=kino_981 ko'rinishidagi kodni ajratib olamiz
+    code = ""
+    if arg.startswith("kino_"):
+        code = arg[5:]
+    elif arg and not arg.startswith("ref_"):
+        code = arg
+
     missing = await get_unsubscribed_channels(uid)
     if missing:
-        await message.answer("🎬 Kinolarni ko‘rish uchun avval kanallarga obuna bo‘ling:", reply_markup=sub_keyboard(missing))
+        await message.answer("🎬 Kinolarni ko‘rish uchun avval kanallarga obuna bo‘ling:", reply_markup=sub_keyboard(missing, code))
         return
-    if len(parts) > 1 and parts[1].startswith("kino_"):
-        code = parts[1][5:]
+
+    if code:
         m = DB["movies"].get(code)
-        if m and (not m.get("premium") or is_premium(uid)):
+        if m:
+            if m.get("premium") and not is_premium(uid):
+                await premium_info(message, None)
+                return
             await message.answer("🍿 Marhamat!", reply_markup=main_reply_keyboard(uid))
             await send_content_to_user(uid, code, 1)
             return
+
     await message.answer("👋 Xush kelibsiz! <b>FILMORA | PRO</b> katalogini oching yoki kino kodini yuboring:", parse_mode="HTML", reply_markup=main_reply_keyboard(uid))
 
 
-@dp.callback_query(F.data == "check_sub")
+@dp.callback_query(F.data.startswith("check_sub"))
 async def check_sub_cb(call: types.CallbackQuery):
-    if not await get_unsubscribed_channels(call.from_user.id):
+    uid = call.from_user.id
+    if not await get_unsubscribed_channels(uid):
         await call.message.delete()
-        await call.message.answer("✅ Obuna tasdiqlandi!", reply_markup=main_reply_keyboard(call.from_user.id))
+        parts = call.data.split(":", 1)
+        code = parts[1] if len(parts) > 1 else ""
+        if code and code in DB["movies"]:
+            m = DB["movies"][code]
+            if m.get("premium") and not is_premium(uid):
+                await call.message.answer("✅ Obuna tasdiqlandi!", reply_markup=main_reply_keyboard(uid))
+                await premium_info(call.message, None)
+                return
+            await call.message.answer("✅ Obuna tasdiqlandi! Marhamat:", reply_markup=main_reply_keyboard(uid))
+            await send_content_to_user(uid, code, 1)
+            return
+        await call.message.answer("✅ Obuna tasdiqlandi!", reply_markup=main_reply_keyboard(uid))
     else:
         await call.answer("❌ Hali barcha kanallarga obuna bo‘lmagansiz!", show_alert=True)
 @dp.message(F.text == "🎬 FILMORA PRO (Katalog)")

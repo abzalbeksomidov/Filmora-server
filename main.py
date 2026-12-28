@@ -511,7 +511,7 @@ async def adm_add_country(message: types.Message, state: FSMContext):
 @dp.message(AdminStates.add_poster)
 async def adm_add_poster(message: types.Message, state: FSMContext):
     if message.photo:
-        poster = f"https://filmora-server.onrender.com/api/poster/{message.photo[-1].file_id}"
+        poster = f"https://filmora-server-ago2.onrender.com/api/poster/{message.photo[-1].file_id}"
     elif message.text and message.text.startswith("http"):
         poster = message.text.strip()
     else:

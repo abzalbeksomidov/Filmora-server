@@ -862,9 +862,10 @@ async def api_state(user_id: int = 0, name: str = "Foydalanuvchi"):
         votes = m.get("votes", [])
         avg = round(sum(votes) / len(votes), 1) if votes else 0
         eps = m.get("episodes", [])
+        poster = str(m.get("poster", "")).replace("filmora-server.onrender.com", "filmora-server-ago2.onrender.com")
         items.append({
             "code": c, "type": m.get("type", "movie"), "title": m["title"], "year": m.get("year", "2026"),
-            "genre": m.get("genre", "Drama"), "country": m.get("country", "AQSH"), "poster": m.get("poster", ""),
+            "genre": m.get("genre", "Drama"), "country": m.get("country", "AQSH"), "poster": poster,
             "premium": m.get("premium", False), "views": m.get("views", 0), "ep_views": m.get("ep_views", {}),
             "rating": avg, "vote_count": len(votes), "ep_count": len(eps), "created_at": m.get("created_at", 0),
         })

@@ -870,16 +870,127 @@ async def api_state(user_id: int = 0, name: str = "Foydalanuvchi"):
             "rating": avg, "vote_count": len(votes), "ep_count": len(eps), "created_at": m.get("created_at", 0),
         })
     u = ensure_user(user_id, name) if user_id else {"name": name, "favs": [], "subs": [], "history": [], "progress": {}, "refs": []}
+    if user_id and check_daily_xp(u):
+        await save_db()
+    _, my_rank = get_leaderboard(user_id)
+    xi = xp_info(u, user_id)
     return {
         "items": items,
         "user": {
             "name": u["name"], "is_vip": is_premium(user_id) if user_id else False, "favs": u["favs"],
             "subs": u["subs"], "history": u["history"], "progress": u["progress"],
             "refs_count": len(u.get("refs", [])), "ref_link": f"https://t.me/{BOT_USERNAME}?start=ref_{user_id}",
+            **xi, "rank": my_rank,
         },
     }
+from datetime import timedelta, timezone
 
+def uz_today():
+    return datetime.now(timezone(timedelta(hours=5)))
 
+def add_xp(user_id, amount: int):
+    u = ensure_user(user_id)
+    u["xp"] = int(u.get("xp", 0) or 0) + amount
+    return u["xp"]
+
+def xp_info(u, user_id=0):
+    xp = int(u.get("xp", 0) or 0)
+    level = (xp // 100) + 1
+    in_level = xp % 100
+    streak = int(u.get("streak", 0) or 0)
+    return {
+        "xp": xp,
+        "level": level,
+        "xp_in_level": in_level,
+        "xp_next": 100 - in_level,
+        "streak": streak,
+        "is_admin": str(user_id) == str(ADMIN_ID),
+    }
+
+def check_daily_xp(u):
+    now = uz_today()
+    today = now.strftime("%Y-%m-%d")
+    yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    last = u.get("last_login", "")
+    if last == today:
+        return False
+    u["streak"] = int(u.get("streak", 0) or 0) + 1 if last == yesterday else 1
+    u["last_login"] = today
+    u["xp"] = int(u.get("xp", 0) or 0) + 5
+    return True
+
+def get_leaderboard(user_id=0):
+    rows = []
+    for uid_str, data in DB["users"].items():
+        if str(uid_str) == str(ADMIN_ID):
+            continue
+        xp = int(data.get("xp", 0) or 0)
+        streak = int(data.get("streak", 0) or 0)
+        rows.append((xp, streak, str(uid_str), data))
+    rows.sort(key=lambda r: (-r[0], -r[1]))
+    top = []
+    my_rank = None
+    for idx, (xp, streak, uid_str, data) in enumerate(rows, start=1):
+        if uid_str == str(user_id):
+            my_rank = idx if xp > 0 else None
+        if idx <= 50 and xp > 0:
+            top.append({
+                "rank": idx,
+                "id": uid_str,
+                "name": data.get("name") or "Foydalanuvchi",
+                "xp": xp,
+                "level": (xp // 100) + 1,
+                "streak": streak,
+                "is_me": uid_str == str(user_id),
+            })
+    if str(user_id) == str(ADMIN_ID):
+        my_rank = None
+    return top, my_rank
+
+class MovieRequest(BaseModel):
+    user_id: int
+    title: str
+    name: str = ""
+
+@app.get("/api/leaderboard")
+async def api_leaderboard(user_id: int = 0):
+    top, my_rank = get_leaderboard(user_id)
+    return {
+        "ok": True,
+        "top": top,
+        "my_rank": my_rank,
+        "is_admin": str(user_id) == str(ADMIN_ID),
+    }
+
+@app.post("/api/request_movie")
+async def api_request_movie(req: MovieRequest):
+    if not req.user_id:
+        raise HTTPException(status_code=400, detail="Telegram orqali kiring")
+    title = (req.title or "").strip()
+    if len(title) < 2:
+        raise HTTPException(status_code=400, detail="Film nomini kiriting")
+    if len(title) > 150:
+        title = title[:150]
+    u = ensure_user(req.user_id, req.name)
+    today = uz_today().strftime("%Y-%m-%d")
+    if u.get("req_day") != today:
+        u["req_day"] = today
+        u["req_count"] = 0
+    bonus = 0
+    if int(u.get("req_count", 0) or 0) < 3:
+        u["req_count"] = int(u.get("req_count", 0) or 0) + 1
+        u["xp"] = int(u.get("xp", 0) or 0) + 5
+        bonus = 5
+    await save_db()
+    sender_name = req.name or u.get("name") or "Foydalanuvchi"
+    try:
+        await bot.send_message(
+            ADMIN_ID,
+            f"🎬 Yangi film so'rovi!\n\n📌 Nomi: {title}\n👤 Kimdan: {sender_name}\n🆔 ID: {req.user_id}"
+        )
+    except Exception:
+        pass
+    return {"ok": True, "bonus": bonus, **xp_info(u, req.user_id)}
 @app.post("/api/fav")
 async def api_fav(req: ActionRequest):
     u = ensure_user(req.user_id)
@@ -910,6 +1021,11 @@ async def api_rate(req: ActionRequest):
     if not m:
         raise HTTPException(status_code=404, detail="Topilmadi")
     m.setdefault("votes", []).append(req.score)
+    if req.user_id:
+        u_r = ensure_user(req.user_id)
+        if req.code not in u_r.setdefault("rated_xp", []):
+            u_r["rated_xp"].append(req.code)
+            add_xp(req.user_id, 3)       
     await save_db()
     votes = m["votes"]
     return {"ok": True, "rating": round(sum(votes) / len(votes), 1), "vote_count": len(votes)}
@@ -930,6 +1046,12 @@ async def api_watch(req: WatchRequest):
     try:
         await bot.send_message(req.user_id, "🍿 Marhamat!")
         await send_content_to_user(req.user_id, req.code, req.ep)
+        u_w = ensure_user(req.user_id)
+        wk = f"{req.code}_{req.ep}"
+        if wk not in u_w.setdefault("watched_xp", []):
+            u_w["watched_xp"].append(wk)
+            add_xp(req.user_id, 2)
+            await save_db()   
         return {"ok": True}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

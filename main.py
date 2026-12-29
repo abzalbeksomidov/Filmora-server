@@ -928,6 +928,7 @@ async def api_watch(req: WatchRequest):
         await bot.send_message(req.user_id, f"💎 <b>{movie['title']}</b> — VIP kontent!", parse_mode="HTML")
         return {"ok": False, "error": "premium_required"}
     try:
+        await bot.send_message(req.user_id, "🍿 Marhamat!")
         await send_content_to_user(req.user_id, req.code, req.ep)
         return {"ok": True}
     except Exception as e:

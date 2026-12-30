@@ -260,6 +260,7 @@ async def cmd_start(message: types.Message, state: FSMContext):
             u["referred_by"] = ref_id
             if uid not in DB["users"][ref_id]["refs"]:
                 DB["users"][ref_id]["refs"].append(uid)
+                DB["users"][ref_id]["xp"] = int(DB["users"][ref_id].get("xp", 0) or 0) + 20
                 if len(DB["users"][ref_id]["refs"]) >= 5:
                     DB["premium_users"][ref_id] = max(DB["premium_users"].get(ref_id, int(time.time())), int(time.time())) + 30 * 86400
                     try:

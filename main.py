@@ -463,22 +463,76 @@ async def open_admin_panel(message: types.Message, state: FSMContext):
     await message.answer("⚙️ <b>FILMORA PRO — Admin Panel</b>", parse_mode="HTML", reply_markup=admin_panel_kb())
 
 
+def _esc_html(s) -> str:
+    return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _find_free_codes(entered_code: str = ""):
+    used = {str(k).strip() for k in DB["movies"].keys()}
+    nums = [int(k) for k in used if k.isascii() and k.isdigit()]
+    max_next = str(max(nums) + 1) if nums else "1"
+    if not entered_code or not (entered_code.isascii() and entered_code.isdigit()):
+        return max_next, max_next
+    n = int(entered_code)
+    for d in range(1, 10000):
+        if n - d >= 1 and str(n - d) not in used:
+            return str(n - d), max_next
+        if str(n + d) not in used:
+            return str(n + d), max_next
+    return max_next, max_next
+
+
 @dp.callback_query(F.data.startswith("add_kind:"))
 async def adm_add_kind(call: types.CallbackQuery, state: FSMContext):
     if call.from_user.id != ADMIN_ID:
         return
     kind = call.data.split(":")[1]
+    _, next_code = _find_free_codes()
     await state.update_data(kind=kind)
     await state.set_state(AdminStates.add_code)
-    await call.message.answer(f"1️⃣ {'Serial' if kind == 'series' else 'Kino'} kodini kiriting (masalan: <code>1</code>):", parse_mode="HTML")
+    await call.message.answer(
+        f"1️⃣ {'Serial' if kind == 'series' else 'Kino'} kodini kiriting (bo‘sh kod: <code>{next_code}</code>):",
+        parse_mode="HTML",
+    )
     await call.answer()
 
 
 @dp.message(AdminStates.add_code)
 async def adm_add_code(message: types.Message, state: FSMContext):
-    await state.update_data(code=message.text.strip())
+    if not message.text or not message.text.strip():
+        await message.answer("✍️ Kodni matn ko‘rinishida kiriting (masalan: <code>1</code>):", parse_mode="HTML")
+        return
+    code = message.text.strip()
+    existing = DB["movies"].get(code)
+    if existing:
+        kind_map = {"series": "Serial", "cartoon": "Multfilm", "movie": "Kino"}
+        mtype = existing.get("type", "movie")
+        kind_label = kind_map.get(mtype, "Kino")
+        if mtype == "series":
+            kind_label += f" ({len(existing.get('episodes') or [])} ta qism)"
+        year = str(existing.get("year") or "").strip()
+        year_str = f" ({_esc_html(year)})" if year else ""
+        nearest, max_next = _find_free_codes(code)
+        if nearest == max_next:
+            free_line = f"✅ <b>Bo‘sh kod:</b> <code>{max_next}</code>"
+        else:
+            free_line = (
+                f"✅ <b>Yaqin bo‘sh kod:</b> <code>{nearest}</code>\n"
+                f"🆕 <b>Oxirgi bo‘sh kod:</b> <code>{max_next}</code>"
+            )
+        await message.answer(
+            f"⚠️ <b>{_esc_html(code)}</b> kodi avval ishlatilgan!\n\n"
+            f"🎬 <b>Nomi:</b> {_esc_html(existing.get('title', 'Nomsiz'))}{year_str}\n"
+            f"📂 <b>Turi:</b> {kind_label}\n"
+            f"{free_line}\n\n"
+            f"✍️ Boshqa kod kiriting (bekor qilish: /panel):",
+            parse_mode="HTML",
+        )
+        return
+    await state.update_data(code=code)
     await state.set_state(AdminStates.add_title)
     await message.answer("2️⃣ Nomini kiriting (masalan: <code>Umar Ibn Hattob</code>):", parse_mode="HTML")
+    
 
 
 @dp.message(AdminStates.add_title)
@@ -537,17 +591,29 @@ async def adm_set_mcat(call: types.CallbackQuery, state: FSMContext):
 @dp.message(AdminStates.add_video, F.video | F.document)
 async def adm_save_video(message: types.Message, state: FSMContext):
     data = await state.get_data()
+    code = str(data.get("code", "")).strip()
+    if code in DB["movies"]:
+        m = DB["movies"][code]
+        nearest, _ = _find_free_codes(code)
+        await state.set_state(AdminStates.add_code)
+        await message.answer(
+            f"⚠️ <code>{_esc_html(code)}</code> kodi shu orada band bo‘lib qolgan (<b>{_esc_html(m.get('title', 'Nomsiz'))}</b>).\n"
+            f"✅ Bo‘sh kod: <code>{nearest}</code>\n\n"
+            f"✍️ Boshqa kod kiriting (jarayon kod bosqichidan qayta boshlanadi):",
+            parse_mode="HTML",
+        )
+        return
     sent = await bot.copy_message(BAZA_CHANNEL_ID, message.chat.id, message.message_id)
-    DB["movies"][data["code"]] = {
+    DB["movies"][code] = {
         "episodes": [sent.message_id], "title": data["title"], "year": data["year"], "genre": data["genre"],
         "country": data["country"], "poster": data["poster"], "type": data["final_type"], "premium": data["premium"],
         "views": 0, "ep_views": {"1": 0}, "votes": [], "created_at": int(time.time()),
     }
     await save_db()
     await state.clear()
-    msg = f"✅ <b>{data['title']}</b> (Kod: <code>{data['code']}</code>) <b>1-qism</b> bilan joylandi!\nKeyingi qismlarni <b>➕ Qism joylash</b> orqali qo‘shasiz." if data["final_type"] == "series" else f"✅ <b>{data['title']}</b> (Kod: <code>{data['code']}</code>) joylandi!"
+    msg = f"✅ <b>{data['title']}</b> (Kod: <code>{code}</code>) <b>1-qism</b> bilan joylandi!\nKeyingi qismlarni <b>➕ Qism joylash</b> orqali qo‘shasiz." if data["final_type"] == "series" else f"✅ <b>{data['title']}</b> (Kod: <code>{code}</code>) joylandi!"
     await message.answer(msg, parse_mode="HTML", reply_markup=admin_panel_kb())
-
+    
 
 @dp.callback_query(F.data == "adm_add_ep")
 async def adm_add_ep(call: types.CallbackQuery, state: FSMContext):
